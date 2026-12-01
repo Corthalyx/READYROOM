@@ -15,10 +15,12 @@ permissions:
 jobs:
   desktop:
     uses: ./.github/workflows/build-desktop.yml
+    secrets: inherit
     with:
       create_draft_release: true
 
   android:
     uses: ./.github/workflows/build-android.yml
+    secrets: inherit
     with:
       split_per_abi: ${{ inputs.split_android_abi }}
