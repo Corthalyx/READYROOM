@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/utils/calculations.test.ts src/services/platform/platform.test.ts src/services/media/media.test.ts scripts/android-release.test.mjs",
+    "test": "tsx --test src/utils/calculations.test.ts src/services/platform/platform.test.ts src/services/media/media.test.ts scripts/android-release.test.mjs scripts/tauri-binding.test.mjs",
     "validate:tauri": "node scripts/validate-tauri-config.mjs",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
@@ -35,6 +35,6 @@
     "@types/react-dom": "^19.3.0",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
-    "typescript": "^7.0.2"
+    "typescript": "5.9.3"
   }
 }

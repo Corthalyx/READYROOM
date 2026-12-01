@@ -93,7 +93,12 @@ jobs:
           key: android
 
       - name: Install frontend dependencies
-        run: npm ci
+        run: npm ci --include=optional
+
+      - name: Verify Tauri native CLI binding
+        env:
+          EXPECTED_TAURI_BINDING: "@tauri-apps/cli-linux-x64-gnu"
+        run: node scripts/ensure-tauri-binding.mjs
 
       - name: Run frontend checks (lint, unit tests, Tauri config validation)
         run: |
@@ -161,6 +166,21 @@ jobs:
         run: |
           node scripts/stage-android-assets.mjs
           ls -lh dist-android
+
+      - name: Verify staged APK and AAB expectations
+        run: |
+          if ! ls dist-android/*.aab 1>/dev/null 2>&1; then
+            echo "ERROR: Missing universal AAB artifact in dist-android/."
+            exit 1
+          fi
+          if [ "${{ inputs.split_per_abi }}" = "true" ]; then
+            for abi in arm arm64 x86 x86_64; do
+              if ! ls "dist-android/READYROOM-Android-${abi}-"*.apk 1>/dev/null 2>&1; then
+                echo "ERROR: Missing expected split-ABI APK for ${abi} in dist-android/."
+                exit 1
+              fi
+            done
+          fi
 
       - name: Verify signed APK and AAB signatures
         if: steps.check_signing.outputs.enabled == 'true'

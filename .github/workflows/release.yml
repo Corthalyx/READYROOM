@@ -22,34 +22,90 @@ permissions:
 jobs:
   verify-release-metadata:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Verify version synchronization and tag alignment
+        id: meta
         run: |
           PKG_VER="$(node -p "require('./package.json').version")"
           TAURI_VER="$(node -p "require('./src-tauri/tauri.conf.json').version")"
-          if [ "$PKG_VER" != "$TAURI_VER" ]; then
-            echo "ERROR: package.json ($PKG_VER) != tauri.conf.json ($TAURI_VER)"
+          CARGO_VER="$(node -e "const fs=require('fs');const m=fs.readFileSync('src-tauri/Cargo.toml','utf8').match(/^version\s*=\s*\"([^\"]+)\"/m);if(!m)process.exit(1);console.log(m[1])")"
+          if [ "$PKG_VER" != "$TAURI_VER" ] || [ "$PKG_VER" != "$CARGO_VER" ]; then
+            echo "ERROR: Version mismatch: package.json=$PKG_VER, tauri.conf.json=$TAURI_VER, Cargo.toml=$CARGO_VER"
             exit 1
           fi
           if [ "${{ github.ref_type }}" = "tag" ] && [ "${{ github.ref_name }}" != "v${TAURI_VER}" ]; then
             echo "ERROR: Git tag (${{ github.ref_name }}) must match v${TAURI_VER}"
             exit 1
           fi
+          echo "version=${TAURI_VER}" >> "$GITHUB_OUTPUT"
 
   desktop:
     needs: [verify-release-metadata]
     uses: ./.github/workflows/build-desktop.yml
     secrets: inherit
     with:
-      create_draft_release: true
+      create_draft_release: false
 
   android:
-    needs: [verify-release-metadata, desktop]
+    needs: [verify-release-metadata]
     uses: ./.github/workflows/build-android.yml
     secrets: inherit
     with:
       split_per_abi: ${{ github.event_name == 'push' || inputs.split_android_abi }}
-      create_draft_release: true
+      create_draft_release: false
+
+  draft-release:
+    needs: [verify-release-metadata, desktop, android]
+    if: always() && needs.verify-release-metadata.result == 'success' && (needs.desktop.result == 'success' || needs.android.result == 'success')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all built Desktop and Android artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: Verify collected release artifacts
+        run: |
+          shopt -s nullglob
+          files=(release-artifacts/READYROOM-*)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "ERROR: No READYROOM-* release artifacts were downloaded."
+            exit 1
+          fi
+          for f in "${files[@]}"; do
+            if [ ! -s "$f" ]; then
+              echo "ERROR: Release artifact is empty: $f"
+              exit 1
+            fi
+          done
+          ls -lh release-artifacts
+
+      - name: Create or update single Draft GitHub Release
+        uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: "v${{ needs.verify-release-metadata.outputs.version }}"
+          name: "READYROOM v${{ needs.verify-release-metadata.outputs.version }}"
+          body: |
+            Automated multi-platform draft release for READYROOM v${{ needs.verify-release-metadata.outputs.version }}.
+            Desktop job status: ${{ needs.desktop.result }}
+            Android job status: ${{ needs.android.result }}
+            Review and verify platform installers before publishing.
+          draft: true
+          prerelease: false
+          files: release-artifacts/READYROOM-*
+
+      - name: Enforce complete multi-platform build status
+        if: needs.desktop.result != 'success' || needs.android.result != 'success'
+        run: |
+          echo "ERROR: Incomplete release — desktop=${{ needs.desktop.result }}, android=${{ needs.android.result }}. Partial artifacts were attached to the draft release."
+          exit 1

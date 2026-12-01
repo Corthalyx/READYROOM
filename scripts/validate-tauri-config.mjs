@@ -33,6 +33,9 @@ if (pkgPath && lockPath) {
   if (lock.name !== pkg.name || lock.version !== pkg.version) {
     fail(`package-lock.json (${lock.name}@${lock.version}) is out of sync with package.json (${pkg.name}@${pkg.version}).`);
   }
+  if (pkg.devDependencies?.typescript !== '5.9.3') {
+    fail(`package.json devDependencies.typescript must be pinned to "5.9.3" for cross-platform builds (got "${pkg.devDependencies?.typescript}").`);
+  }
   const rootEsbuild = lock.packages?.['node_modules/esbuild']?.version;
   if (rootEsbuild && !/^0\.(27|28)\./.test(rootEsbuild)) {
     fail(`Incompatible root esbuild version in package-lock.json: ${rootEsbuild} (Vite 8 requires ^0.27.0 || ^0.28.0).`);
@@ -136,11 +139,28 @@ for (const capRel of capFiles) {
 // 5. Validate GitHub Actions workflow files exist and contain required triggers/guards
 assertExists('scripts/configure-android-signing.mjs');
 assertExists('scripts/stage-android-assets.mjs');
+assertExists('scripts/ensure-tauri-binding.mjs');
+assertExists('scripts/stage-desktop-assets.mjs');
 
 const workflowChecks = [
   {
     file: '.github/workflows/build-desktop.yml',
-    mustContain: ['tauri-apps/tauri-action', 'windows-latest', 'macos-latest', 'ubuntu-22.04', 'releaseDraft: true', 'workflow_dispatch', 'workflow_call', 'npm ci'],
+    mustContain: [
+      'tauri-apps/tauri-action',
+      'windows-latest',
+      'macos-latest',
+      'ubuntu-22.04',
+      'releaseDraft: true',
+      'workflow_dispatch',
+      'workflow_call',
+      'npm ci --include=optional',
+      'scripts/ensure-tauri-binding.mjs',
+      'scripts/stage-desktop-assets.mjs',
+      '@tauri-apps/cli-win32-x64-msvc',
+      '@tauri-apps/cli-darwin-arm64',
+      '@tauri-apps/cli-darwin-x64',
+      '@tauri-apps/cli-linux-x64-gnu',
+    ],
     mustNotContain: ['npm install'],
   },
   {
@@ -153,19 +173,29 @@ const workflowChecks = [
       'npx tauri android build --apk',
       'scripts/configure-android-signing.mjs',
       'scripts/stage-android-assets.mjs',
+      'scripts/ensure-tauri-binding.mjs',
       'apksigner',
       'jarsigner -verify',
       'workflow_dispatch',
       'workflow_call',
-      'npm ci',
+      'npm ci --include=optional',
       'steps.check_signing.outputs.enabled',
     ],
     mustNotContain: ['npm install', 'if: env.HAS_ANDROID_KEYSTORE'],
   },
   {
     file: '.github/workflows/release.yml',
-    mustContain: ['tags:', 'workflow_dispatch', 'build-desktop.yml', 'build-android.yml', 'secrets: inherit'],
-    mustNotContain: [],
+    mustContain: [
+      'tags:',
+      'workflow_dispatch',
+      'build-desktop.yml',
+      'build-android.yml',
+      'secrets: inherit',
+      'create_draft_release: false',
+      'draft: true',
+      'softprops/action-gh-release@v2',
+    ],
+    mustNotContain: ['create_draft_release: true'],
   },
 ];
 
