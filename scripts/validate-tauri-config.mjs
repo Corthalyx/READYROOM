@@ -17,7 +17,11 @@ function assertExists(relPath) {
   return full;
 }
 
-// 1. Validate package.json, package-lock.json & tauri.conf.json alignment
+// 1. Ensure npm standardization (no bun.lock) and validate package/tauri alignment
+if (fs.existsSync(path.join(root, 'bun.lock'))) {
+  fail('Obsolete bun.lock detected. Repository must remain standardized on npm + package-lock.json.');
+}
+
 const pkgPath = assertExists('package.json');
 const lockPath = assertExists('package-lock.json');
 const tauriConfPath = assertExists('src-tauri/tauri.conf.json');
@@ -55,13 +59,41 @@ if (pkgPath && tauriConfPath) {
     fail('tauri.conf.json must define beforeDevCommand and beforeBuildCommand.');
   }
 
+  // Strict CSP hardening checks
+  const csp = tauriConf.app?.security?.csp ?? {};
+  if (typeof csp['connect-src'] !== 'string' || csp['connect-src'].includes('https:')) {
+    fail('tauri.conf.json CSP connect-src must not permit blanket https: outbound origins.');
+  }
+  if (typeof csp['media-src'] !== 'string' || csp['media-src'].includes('https:')) {
+    fail('tauri.conf.json CSP media-src must not permit blanket https: media origins.');
+  }
+  if (typeof csp['script-src'] !== 'string' || csp['script-src'].includes("'unsafe-inline'")) {
+    fail("tauri.conf.json CSP script-src must not permit 'unsafe-inline'.");
+  }
+  if (csp['object-src'] !== "'none'" || csp['base-uri'] !== "'self'" || csp['frame-ancestors'] !== "'none'") {
+    fail("tauri.conf.json CSP must enforce object-src 'none', base-uri 'self', and frame-ancestors 'none'.");
+  }
+
   for (const iconRel of tauriConf.bundle?.icon ?? []) {
     assertExists(path.join('src-tauri', iconRel));
   }
+  assertExists('src-tauri/app-icon.svg');
   assertExists('src-tauri/icons/android/mipmap-xxxhdpi/ic_launcher.png');
 }
 
-// 2. Validate Cargo.toml crate types and mobile entry point
+// 2. Validate Web/PWA public branding assets
+for (const pwaAsset of [
+  'public/favicon.svg',
+  'public/manifest.webmanifest',
+  'public/apple-touch-icon.png',
+  'public/pwa-192x192.png',
+  'public/pwa-512x512.png',
+  'public/pwa-maskable-512x512.png',
+]) {
+  assertExists(pwaAsset);
+}
+
+// 3. Validate Cargo.toml crate types and mobile entry point
 if (cargoPath) {
   const cargoText = fs.readFileSync(cargoPath, 'utf8');
   for (const crateType of ['staticlib', 'cdylib', 'rlib']) {
@@ -81,7 +113,7 @@ if (libRsPath) {
 assertExists('src-tauri/src/main.rs');
 assertExists('src-tauri/build.rs');
 
-// 3. Validate capabilities (least-privilege check)
+// 4. Validate capabilities (least-privilege check)
 const capFiles = [
   'src-tauri/capabilities/default.json',
   'src-tauri/capabilities/desktop.json',
@@ -101,21 +133,38 @@ for (const capRel of capFiles) {
   }
 }
 
-// 4. Validate GitHub Actions workflow files exist and contain required triggers/guards
+// 5. Validate GitHub Actions workflow files exist and contain required triggers/guards
+assertExists('scripts/configure-android-signing.mjs');
+assertExists('scripts/stage-android-assets.mjs');
+
 const workflowChecks = [
   {
     file: '.github/workflows/build-desktop.yml',
-    mustContain: ['tauri-apps/tauri-action', 'windows-latest', 'macos-latest', 'ubuntu-22.04', 'releaseDraft: true', 'workflow_dispatch', 'npm ci'],
+    mustContain: ['tauri-apps/tauri-action', 'windows-latest', 'macos-latest', 'ubuntu-22.04', 'releaseDraft: true', 'workflow_dispatch', 'workflow_call', 'npm ci'],
     mustNotContain: ['npm install'],
   },
   {
     file: '.github/workflows/build-android.yml',
-    mustContain: ['actions/setup-java@v4', 'android-actions/setup-android@v3', 'aarch64-linux-android', 'npx tauri android init --ci --skip-targets-install', 'npx tauri android build --apk --aab', 'workflow_dispatch', 'npm ci', 'steps.check_signing.outputs.enabled'],
+    mustContain: [
+      'actions/setup-java@v4',
+      'android-actions/setup-android@v3',
+      'aarch64-linux-android',
+      'npx tauri android init --ci --skip-targets-install',
+      'npx tauri android build --apk',
+      'scripts/configure-android-signing.mjs',
+      'scripts/stage-android-assets.mjs',
+      'apksigner',
+      'jarsigner -verify',
+      'workflow_dispatch',
+      'workflow_call',
+      'npm ci',
+      'steps.check_signing.outputs.enabled',
+    ],
     mustNotContain: ['npm install', 'if: env.HAS_ANDROID_KEYSTORE'],
   },
   {
     file: '.github/workflows/release.yml',
-    mustContain: ['workflow_dispatch', 'build-desktop.yml', 'build-android.yml', 'secrets: inherit'],
+    mustContain: ['tags:', 'workflow_dispatch', 'build-desktop.yml', 'build-android.yml', 'secrets: inherit'],
     mustNotContain: [],
   },
 ];
@@ -138,5 +187,5 @@ for (const check of workflowChecks) {
 }
 
 if (!process.exitCode) {
-  console.log('Tauri 2 configuration, package-lock sync, capabilities, icons, and workflow definitions validated successfully.');
+  console.log('Tauri 2 configuration, CSP hardening, PWA assets, package-lock sync, capabilities, and workflow definitions validated successfully.');
 }

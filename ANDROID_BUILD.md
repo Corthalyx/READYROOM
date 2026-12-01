@@ -6,6 +6,7 @@ READYROOM packages the bundled Vite frontend (`dist/`) inside a Tauri 2 Android 
 
 | Component | Version / Value |
 | --- | --- |
+| Node.js | `22.x` (`npm ci`) |
 | Java JDK | Temurin JDK 17 |
 | Android SDK Platform | `android-34` |
 | Android Build Tools | `34.0.0` |
@@ -14,18 +15,35 @@ READYROOM packages the bundled Vite frontend (`dist/`) inside a Tauri 2 Android 
 
 ## 2. Cloud Build via GitHub Actions (Recommended)
 
-Workflow: `.github/workflows/build-android.yml`
+Workflow: `.github/workflows/build-android.yml` (called directly or via `.github/workflows/release.yml`).
 
 Steps executed automatically on `ubuntu-latest`:
 1. Installs JDK 17, Android SDK (`platform-tools`, `platforms;android-34`, `build-tools;34.0.0`), and NDK `27.2.12479018`.
 2. Installs Rust stable with all four Android ABI targets.
-3. Installs npm packages and runs `npm run lint`, `npm run test`, and `npm run validate:tauri`.
+3. Installs npm packages cleanly with `npm ci` and runs `npm run lint`, `npm run test`, and `npm run validate:tauri`.
 4. Runs `npx tauri android init --ci --skip-targets-install` to generate `src-tauri/gen/android`.
-5. Optionally writes `src-tauri/gen/android/keystore.properties` if `ANDROID_KEY_BASE64`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` secrets are configured.
-6. Runs `npx tauri android build --apk --aab --ci` (or adds `--split-per-abi` when selected).
-7. Uploads `.apk` and `.aab` files to the workflow artifact `readyroom-android-apk-aab`.
+5. Re-generates `src-tauri/icons/` from `src-tauri/app-icon.svg` and copies `mipmap-*` launcher resources into `src-tauri/gen/android/app/src/main/res/`.
+6. When `ANDROID_KEY_BASE64`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` secrets are configured:
+   - Decodes the upload/release keystore into runner temporary storage.
+   - Writes `src-tauri/gen/android/keystore.properties` (never printed in logs).
+   - Runs `node scripts/configure-android-signing.mjs` to wire `signingConfigs.create("release")` in `src-tauri/gen/android/app/build.gradle.kts`.
+7. Builds split-ABI release APKs (`npx tauri android build --apk --split-per-abi --ci`) and universal AAB (`npx tauri android build --aab --ci`), or unified outputs when `split_per_abi=false`.
+8. Runs `node scripts/stage-android-assets.mjs` to validate ZIP structure and produce accurately labeled files in `dist-android/`.
+9. Verifies APK signatures via `apksigner verify --verbose` and AAB signatures via `jarsigner -verify -strict` when signed (or runs `unzip -tq` and asserts `-unsigned` filenames when secrets are absent).
 
-## 3. Local Android Build Commands
+## 3. Standardized Release Asset Naming
+
+| Format | Signed Filename Example | Unsigned / Testing Filename Example |
+| --- | --- | --- |
+| ARM64 APK (`arm64-v8a`) | `READYROOM-Android-arm64-v1.0.0.apk` | `READYROOM-Android-arm64-v1.0.0-unsigned.apk` |
+| ARMv7 APK (`armeabi-v7a`) | `READYROOM-Android-armeabi-v7a-v1.0.0.apk` | `READYROOM-Android-armeabi-v7a-v1.0.0-unsigned.apk` |
+| x86_64 APK (`x86_64`) | `READYROOM-Android-x86_64-v1.0.0.apk` | `READYROOM-Android-x86_64-v1.0.0-unsigned.apk` |
+| Universal AAB (Play Store) | `READYROOM-Android-universal-v1.0.0.aab` | `READYROOM-Android-universal-v1.0.0-unsigned.aab` |
+
+- ABI-specific APKs are never labeled `universal`.
+- Unsigned artifacts always carry the `-unsigned` suffix and are strictly for local testing—never distribute them as production builds.
+
+## 4. Local Android Build Commands
 
 Assuming `JAVA_HOME`, `ANDROID_HOME`, and `NDK_HOME` are configured locally:
 
@@ -36,14 +54,10 @@ rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-andro
 # 2. Initialize Android Gradle wrapper once
 npm run tauri:android:init -- --ci --skip-targets-install
 
-# 3. Build APK (direct sideload/testing) and AAB (Google Play upload)
-npm run tauri:android:build -- --apk --aab
+# 3. Sync official READYROOM launcher icons into generated Android resources
+npx tauri icon src-tauri/app-icon.svg
+
+# 4. Build split APKs + universal AAB
+npx tauri android build --apk --split-per-abi --ci
+npx tauri android build --aab --ci
 ```
-
-## 4. Expected Build Outputs
-
-After a successful Gradle + Cargo build:
-- **APK (sideload testing)**: `src-tauri/gen/android/app/build/outputs/apk/universal/release/*.apk` (or per-ABI folders when `--split-per-abi` is passed)
-- **AAB (Google Play Console)**: `src-tauri/gen/android/app/build/outputs/bundle/universalRelease/*.aab`
-
-> Note: No APK or AAB is generated until `.github/workflows/build-android.yml` or `npm run tauri:android:build` executes in an environment with the Android SDK, NDK, and Rust Android targets installed. Play Store distribution requires configuring a release upload keystore.

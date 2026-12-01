@@ -1,26 +1,55 @@
 name: Release Draft (Desktop + Android)
 
 on:
+  push:
+    tags:
+      - "v*"
   workflow_dispatch:
     inputs:
       split_android_abi:
-        description: "Split Android APK/AAB per ABI"
+        description: "Split Android APK outputs per ABI while keeping universal AAB"
         required: false
-        default: false
+        default: true
         type: boolean
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: write
 
 jobs:
+  verify-release-metadata:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify version synchronization and tag alignment
+        run: |
+          PKG_VER="$(node -p "require('./package.json').version")"
+          TAURI_VER="$(node -p "require('./src-tauri/tauri.conf.json').version")"
+          if [ "$PKG_VER" != "$TAURI_VER" ]; then
+            echo "ERROR: package.json ($PKG_VER) != tauri.conf.json ($TAURI_VER)"
+            exit 1
+          fi
+          if [ "${{ github.ref_type }}" = "tag" ] && [ "${{ github.ref_name }}" != "v${TAURI_VER}" ]; then
+            echo "ERROR: Git tag (${{ github.ref_name }}) must match v${TAURI_VER}"
+            exit 1
+          fi
+
   desktop:
+    needs: [verify-release-metadata]
     uses: ./.github/workflows/build-desktop.yml
     secrets: inherit
     with:
       create_draft_release: true
 
   android:
+    needs: [verify-release-metadata, desktop]
     uses: ./.github/workflows/build-android.yml
     secrets: inherit
     with:
-      split_per_abi: ${{ inputs.split_android_abi }}
+      split_per_abi: ${{ github.event_name == 'push' || inputs.split_android_abi }}
+      create_draft_release: true

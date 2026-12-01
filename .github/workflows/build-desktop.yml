@@ -1,13 +1,10 @@
 name: Build Desktop (Tauri 2)
 
 on:
-  push:
-    tags:
-      - "v*"
   workflow_dispatch:
     inputs:
       create_draft_release:
-        description: "Create a draft GitHub Release when running manually"
+        description: "Create or update Draft GitHub Release with desktop installers"
         required: false
         default: "false"
         type: choice
@@ -17,7 +14,7 @@ on:
   workflow_call:
     inputs:
       create_draft_release:
-        description: "Create a draft GitHub Release"
+        description: "Create or update Draft GitHub Release with desktop installers"
         required: false
         default: false
         type: boolean
@@ -115,14 +112,14 @@ jobs:
           npm run test
           npm run validate:tauri
 
-      - name: Build Tauri Desktop bundles (build-only artifact run)
-        if: startsWith(github.ref, 'refs/tags/v') == false && inputs.create_draft_release != 'true' && inputs.create_draft_release != true
+      - name: Build Tauri Desktop bundles (artifact-only run)
+        if: inputs.create_draft_release != 'true' && inputs.create_draft_release != true
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
         run: npx tauri build ${{ matrix.tauri_args }}
 
       - name: Build and attach Tauri Desktop bundles to Draft Release
-        if: startsWith(github.ref, 'refs/tags/v') || inputs.create_draft_release == 'true' || inputs.create_draft_release == true
+        if: inputs.create_draft_release == 'true' || inputs.create_draft_release == true
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

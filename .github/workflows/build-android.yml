@@ -1,13 +1,18 @@
 name: Build Android (Tauri 2)
 
 on:
-  push:
-    tags:
-      - "v*"
   workflow_dispatch:
     inputs:
       split_per_abi:
-        description: "Split APK/AAB outputs per ABI"
+        description: "Split APK outputs per ABI while keeping universal AAB"
+        required: false
+        default: "true"
+        type: choice
+        options:
+          - "true"
+          - "false"
+      create_draft_release:
+        description: "Attach staged APK & AAB outputs to Draft GitHub Release"
         required: false
         default: "false"
         type: choice
@@ -17,7 +22,12 @@ on:
   workflow_call:
     inputs:
       split_per_abi:
-        description: "Split APK/AAB outputs per ABI"
+        description: "Split APK outputs per ABI while keeping universal AAB"
+        required: false
+        default: true
+        type: boolean
+      create_draft_release:
+        description: "Attach staged APK & AAB outputs to Draft GitHub Release"
         required: false
         default: false
         type: boolean
@@ -91,8 +101,20 @@ jobs:
           npm run test
           npm run validate:tauri
 
+      - name: Read app version from tauri.conf.json
+        id: version
+        run: |
+          APP_VERSION="$(node -p "require('./src-tauri/tauri.conf.json').version")"
+          echo "app_version=${APP_VERSION}" >> "$GITHUB_OUTPUT"
+
       - name: Initialize Tauri Android project (CI)
         run: npx tauri android init --ci --skip-targets-install
+
+      - name: Ensure official READYROOM Android icons are synchronized
+        run: |
+          npx tauri icon src-tauri/app-icon.svg
+          mkdir -p src-tauri/gen/android/app/src/main/res
+          cp -r src-tauri/icons/android/mipmap-* src-tauri/gen/android/app/src/main/res/
 
       - name: Check optional Android signing secrets
         id: check_signing
@@ -116,28 +138,61 @@ jobs:
         run: |
           printf '%s' "$ANDROID_KEY_BASE64" | tr -d '\r\n' | base64 --decode > "${{ runner.temp }}/readyroom-release.jks"
           {
-            echo "keyAlias=${ANDROID_KEY_ALIAS}"
-            echo "password=${ANDROID_KEY_PASSWORD}"
             echo "storeFile=${{ runner.temp }}/readyroom-release.jks"
+            echo "keyAlias=${ANDROID_KEY_ALIAS}"
+            echo "storePassword=${ANDROID_KEY_PASSWORD}"
+            echo "keyPassword=${ANDROID_KEY_PASSWORD}"
+            echo "password=${ANDROID_KEY_PASSWORD}"
           } > src-tauri/gen/android/keystore.properties
+          node scripts/configure-android-signing.mjs
 
       - name: Build Android APK and AAB via Tauri CLI
         run: |
           if [ "${{ inputs.split_per_abi }}" = "true" ]; then
-            npx tauri android build --apk --aab --split-per-abi --ci
+            npx tauri android build --apk --split-per-abi --ci
+            npx tauri android build --aab --ci
           else
             npx tauri android build --apk --aab --ci
           fi
 
       - name: Stage standardized READYROOM Android release assets
+        env:
+          ANDROID_SIGNING_ENABLED: ${{ steps.check_signing.outputs.enabled }}
         run: |
-          mkdir -p dist-android
-          while IFS= read -r -d '' file; do
-            base="$(basename "$file")"
-            renamed="${base/#app-/readyroom-}"
-            cp -v "$file" "dist-android/${renamed}"
-          done < <(find src-tauri/gen/android/app/build/outputs/apk src-tauri/gen/android/app/build/outputs/bundle -type f \( -name "*.apk" -o -name "*.aab" \) -print0)
+          node scripts/stage-android-assets.mjs
           ls -lh dist-android
+
+      - name: Verify signed APK and AAB signatures
+        if: steps.check_signing.outputs.enabled == 'true'
+        run: |
+          APKSIGNER="${ANDROID_HOME}/build-tools/${ANDROID_BUILD_TOOLS}/apksigner"
+          for apk in dist-android/*.apk; do
+            echo "Verifying APK signature: $apk"
+            "$APKSIGNER" verify --verbose "$apk"
+          done
+          for aab in dist-android/*.aab; do
+            echo "Verifying AAB signature: $aab"
+            jarsigner -verify -strict "$aab"
+          done
+          if ls dist-android/*-unsigned* 1>/dev/null 2>&1; then
+            echo "ERROR: Signing secrets were configured, but an unsigned artifact was produced."
+            exit 1
+          fi
+
+      - name: Verify unsigned archive integrity (testing builds only)
+        if: steps.check_signing.outputs.enabled != 'true'
+        run: |
+          for artifact in dist-android/*.apk dist-android/*.aab; do
+            echo "Checking ZIP archive integrity: $artifact"
+            unzip -tq "$artifact" >/dev/null
+            case "$artifact" in
+              *-unsigned.apk|*-unsigned.aab) ;;
+              *)
+                echo "ERROR: Unsigned build must carry -unsigned suffix: $artifact"
+                exit 1
+                ;;
+            esac
+          done
 
       - name: Upload Android APK & AAB artifacts
         uses: actions/upload-artifact@v4
@@ -149,14 +204,14 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Attach Android APK & AAB to Draft Release on version tags
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Attach Android APK & AAB to Draft GitHub Release
+        if: inputs.create_draft_release == 'true' || inputs.create_draft_release == true
         uses: softprops/action-gh-release@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tag_name: ${{ github.ref_name }}
-          name: "READYROOM ${{ github.ref_name }}"
+          tag_name: "v${{ steps.version.outputs.app_version }}"
+          name: "READYROOM v${{ steps.version.outputs.app_version }}"
           draft: true
           prerelease: false
           files: |
