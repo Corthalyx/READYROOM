@@ -1,0 +1,6 @@
+# Tauri / Cargo generated build artifacts
+target/
+gen/schemas/
+gen/android/
+gen/apple/
+WixTools/

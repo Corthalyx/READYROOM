@@ -18,6 +18,7 @@ import type {
   DensityPreference,
   ThemeMode,
 } from '../types/readyroom';
+import { getPlatformService } from '../services/platform';
 import { validateBackupDataset } from '../utils/calculations';
 
 const CURRENCIES: Array<{ code: CurrencyCode; label: string }> = [
@@ -45,22 +46,24 @@ export function SettingsPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [importError, setImportError] = useState('');
 
-  const handleExportJSON = () => {
+  const platform = getPlatformService();
+
+  const handleExportJSON = async () => {
     const payload = {
       ...dataset,
       exportedAt: new Date().toISOString(),
     };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], {
-      type: 'application/json',
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
     const dateStamp = new Date().toISOString().slice(0, 10);
-    a.href = url;
-    a.download = `readyroom-backup-${dateStamp}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    addToast('JSON backup exported');
+    const result = await platform.exportTextFile({
+      filename: `readyroom-backup-${dateStamp}.json`,
+      content: JSON.stringify(payload, null, 2),
+      mimeType: 'application/json',
+    });
+    if (result.ok) {
+      addToast(result.message ?? 'JSON backup exported');
+    } else if (result.message && result.message !== 'Share cancelled.') {
+      addToast(result.message, 'error');
+    }
   };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -416,7 +419,7 @@ export function SettingsPage() {
             </p>
           </div>
           <p className="mt-4 border-t border-[var(--border-hairline)] pt-3 text-xs text-[var(--text-muted)]">
-            Local-first storage · Zero account required · Offline-ready data
+            Local-first storage · Runtime: {platform.target} ({platform.os}) · Offline-ready data
           </p>
         </section>
       </div>

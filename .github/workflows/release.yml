@@ -1,0 +1,24 @@
+name: Release Draft (Desktop + Android)
+
+on:
+  workflow_dispatch:
+    inputs:
+      split_android_abi:
+        description: "Split Android APK/AAB per ABI"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  desktop:
+    uses: ./.github/workflows/build-desktop.yml
+    with:
+      create_draft_release: true
+
+  android:
+    uses: ./.github/workflows/build-android.yml
+    with:
+      split_per_abi: ${{ inputs.split_android_abi }}

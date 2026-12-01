@@ -3,6 +3,47 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      (function () {
+        var EXT_PREFIX = /^(chrome|moz|safari)-extension:\/\//i;
+        var EXT_IN_STACK = /(chrome|moz|safari)-extension:\/\//i;
+        function isExtensionError(filename, message, err) {
+          if (typeof filename === 'string' && EXT_PREFIX.test(filename)) {
+            return true;
+          }
+          var stack = err && typeof err.stack === 'string' ? err.stack : '';
+          var msg = typeof message === 'string' ? message : (err && typeof err.message === 'string' ? err.message : '');
+          if (EXT_IN_STACK.test(stack)) {
+            return true;
+          }
+          if (msg.indexOf('Cannot set property fetch') !== -1 && (!filename || EXT_PREFIX.test(filename))) {
+            return true;
+          }
+          return false;
+        }
+        window.addEventListener(
+          'error',
+          function (event) {
+            if (isExtensionError(event.filename, event.message, event.error)) {
+              event.preventDefault();
+              event.stopImmediatePropagation();
+            }
+          },
+          true
+        );
+        window.addEventListener(
+          'unhandledrejection',
+          function (event) {
+            var reason = event.reason;
+            if (isExtensionError('', reason && reason.message, reason)) {
+              event.preventDefault();
+              event.stopImmediatePropagation();
+            }
+          },
+          true
+        );
+      })();
+    </script>
     <title>READYROOM — Your personal workspace for getting things done</title>
     <meta name="description" content="Your personal workspace for getting things done. Plan trips, events, projects, studies, moves, and daily schedules locally in your browser." />
     <meta property="og:title" content="READYROOM — Your personal workspace for getting things done" />
